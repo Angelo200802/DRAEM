@@ -38,7 +38,7 @@ def train_on_device(obj_names, args):
 
         visualizer = MLflowVisualizer()
 
-        model = ReconstructiveSubNetwork(in_channels=3, out_channels=3)
+        model = ReconstructiveSubNetwork(in_channels=3, out_channels=3, base_width=32)
         model.cuda()
         model.apply(weights_init)
 
