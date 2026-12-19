@@ -75,8 +75,8 @@ null for models trained without it, such as the pretrained ones.
 ## Experiment tracking
 Training and testing are tracked with [MLflow](https://mlflow.org/), in the **DRAEM** experiment. There is one run per object class, with:
 - the parameters: class, epochs, lr and bs;
-- the training losses (mean over the epoch), every 10 epochs and at the last one. With --visualize, also the images of the last batch
-  of the same epochs;
+- the training losses (mean over the epoch), every 10 epochs and at the last one;
+- with --visualize, the images of the last batch of the epoch, every 100 epochs and at the last one;
 - the results of **test_DRAEM.py**, which are added to the run of the training. If that run is not found in --log_path
   (default ./logs/, use the same folder as in training), they go to a new run.
 

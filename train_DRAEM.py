@@ -10,8 +10,9 @@ import json
 import os
 import time
 
-# The losses (and the images, with --visualize) are logged every LOG_EVERY epochs
+# Epochs between two logs of the losses and of the images (only with --visualize)
 LOG_EVERY = 10
+LOG_IMAGES_EVERY = 100
 
 def get_lr(optimizer):
     for param_group in optimizer.param_groups:
@@ -105,14 +106,14 @@ def train_on_device(obj_names, args):
                     for loss_name, loss_sum in epoch_losses.items():
                         # Mean over the batches of the epoch
                         visualizer.plot_loss(loss_sum / len(dataloader), n_epoch, loss_name=loss_name)
-                    if args.visualize:
-                        # Last batch of the epoch
-                        t_mask = out_mask_sm[:, 1:, :, :]
-                        visualizer.visualize_image_batch(aug_gray_batch, n_epoch, image_name='batch_augmented')
-                        visualizer.visualize_image_batch(gray_batch, n_epoch, image_name='batch_recon_target')
-                        visualizer.visualize_image_batch(gray_rec, n_epoch, image_name='batch_recon_out')
-                        visualizer.visualize_image_batch(anomaly_mask, n_epoch, image_name='mask_target')
-                        visualizer.visualize_image_batch(t_mask, n_epoch, image_name='mask_out')
+                if args.visualize and (n_epoch % LOG_IMAGES_EVERY == 0 or n_epoch == args.epochs):
+                    # Last batch of the epoch
+                    t_mask = out_mask_sm[:, 1:, :, :]
+                    visualizer.visualize_image_batch(aug_gray_batch, n_epoch, image_name='batch_augmented')
+                    visualizer.visualize_image_batch(gray_batch, n_epoch, image_name='batch_recon_target')
+                    visualizer.visualize_image_batch(gray_rec, n_epoch, image_name='batch_recon_out')
+                    visualizer.visualize_image_batch(anomaly_mask, n_epoch, image_name='mask_target')
+                    visualizer.visualize_image_batch(t_mask, n_epoch, image_name='mask_out')
 
                 torch.save(model.state_dict(), os.path.join(args.checkpoint_path, run_name+".pckl"))
                 torch.save(model_seg.state_dict(), os.path.join(args.checkpoint_path, run_name+"_seg.pckl"))
