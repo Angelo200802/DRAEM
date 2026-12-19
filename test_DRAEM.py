@@ -5,36 +5,53 @@ from torch.utils.data import DataLoader
 import numpy as np
 from sklearn.metrics import roc_auc_score, average_precision_score
 from model_unet import ReconstructiveSubNetwork, DiscriminativeSubNetwork
+import json
 import os
+import time
 
-def write_results_to_file(run_name, image_auc, pixel_auc, image_ap, pixel_ap):
+def count_parameters(*models):
+    return sum(p.numel() for m in models for p in m.parameters())
+
+
+def model_size_mb(*models):
+    # Memory taken by parameters and buffers (e.g. BatchNorm statistics), 1 MB = 1024^2 bytes
+    size = sum(t.numel() * t.element_size() for m in models for t in m.state_dict().values())
+    return size / 1024 ** 2
+
+
+def load_train_time(checkpoint_path, run_name):
+    # Written by train_DRAEM.py. Not available for models trained without it, e.g. the pretrained ones.
+    time_path = os.path.join(checkpoint_path, run_name+"_train_time.json")
+    if not os.path.exists(time_path):
+        print("Training time not found: " + time_path)
+        return None
+    with open(time_path) as file:
+        return json.load(file)["train_time_s"]
+
+
+def predict(model, model_seg, gray_batch):
+    with torch.no_grad():
+        gray_rec = model(gray_batch)
+        joined_in = torch.cat((gray_rec, gray_batch), dim=1)
+        out_mask_sm = torch.softmax(model_seg(joined_in), dim=1)
+        out_mask_averaged = torch.nn.functional.avg_pool2d(out_mask_sm[: ,1: ,: ,:], 21, stride=1,
+                                                           padding=21 // 2)
+    return gray_rec, out_mask_sm, out_mask_averaged
+
+
+def save_results(results, base_model_name):
+    # One entry per object class, plus a "mean" entry with the mean over the classes
+    mean = {}
+    for metric in next(iter(results.values())):
+        values = [r[metric] for r in results.values() if r[metric] is not None]
+        mean[metric] = sum(values) / len(values) if values else None
+
     if not os.path.exists('./outputs/'):
         os.makedirs('./outputs/')
-
-    fin_str = "img_auc,"+run_name
-    for i in image_auc:
-        fin_str += "," + str(np.round(i, 3))
-    fin_str += ","+str(np.round(np.mean(image_auc), 3))
-    fin_str += "\n"
-    fin_str += "pixel_auc,"+run_name
-    for i in pixel_auc:
-        fin_str += "," + str(np.round(i, 3))
-    fin_str += ","+str(np.round(np.mean(pixel_auc), 3))
-    fin_str += "\n"
-    fin_str += "img_ap,"+run_name
-    for i in image_ap:
-        fin_str += "," + str(np.round(i, 3))
-    fin_str += ","+str(np.round(np.mean(image_ap), 3))
-    fin_str += "\n"
-    fin_str += "pixel_ap,"+run_name
-    for i in pixel_ap:
-        fin_str += "," + str(np.round(i, 3))
-    fin_str += ","+str(np.round(np.mean(pixel_ap), 3))
-    fin_str += "\n"
-    fin_str += "--------------------------\n"
-
-    with open("./outputs/results.txt",'a+') as file:
-        file.write(fin_str)
+    json_path = os.path.join('./outputs/', base_model_name+"_metrics.json")
+    with open(json_path, 'w') as file:
+        json.dump({**results, "mean": mean}, file, indent=4)
+    print("Results saved to " + json_path)
 
 
 def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
@@ -42,6 +59,7 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
     obj_auroc_pixel_list = []
     obj_ap_image_list = []
     obj_auroc_image_list = []
+    results = {}
     for obj_name in obj_names:
         img_dim = 256
         run_name = base_model_name+"_"+obj_name+'_'
@@ -75,6 +93,11 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
         display_indices = np.random.randint(len(dataloader), size=(16,))
 
 
+        # Warm-up, so that the CUDA initialization does not affect the measured times
+        for _ in range(5):
+            predict(model, model_seg, torch.zeros((1, 3, img_dim, img_dim)).cuda())
+        inference_time = 0.0
+
         for i_batch, sample_batched in enumerate(dataloader):
 
             gray_batch = sample_batched["image"].cuda()
@@ -84,12 +107,12 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
             true_mask = sample_batched["mask"]
             true_mask_cv = true_mask.detach().numpy()[0, :, :, :].transpose((1, 2, 0))
 
-            gray_rec = model(gray_batch)
-            joined_in = torch.cat((gray_rec.detach(), gray_batch), dim=1)
-
-            out_mask = model_seg(joined_in)
-            out_mask_sm = torch.softmax(out_mask, dim=1)
-
+            # CUDA calls are asynchronous: wait for them to finish before reading the clock
+            torch.cuda.synchronize()
+            start_time = time.perf_counter()
+            gray_rec, out_mask_sm, out_mask_averaged = predict(model, model_seg, gray_batch)
+            torch.cuda.synchronize()
+            inference_time += time.perf_counter() - start_time
 
             if i_batch in display_indices:
                 t_mask = out_mask_sm[:, 1:, :, :]
@@ -102,9 +125,7 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
 
             out_mask_cv = out_mask_sm[0 ,1 ,: ,:].detach().cpu().numpy()
 
-            out_mask_averaged = torch.nn.functional.avg_pool2d(out_mask_sm[: ,1: ,: ,:], 21, stride=1,
-                                                               padding=21 // 2).cpu().detach().numpy()
-            image_score = np.max(out_mask_averaged)
+            image_score = np.max(out_mask_averaged.cpu().numpy())
 
             anomaly_score_prediction.append(image_score)
 
@@ -128,6 +149,16 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
         obj_auroc_pixel_list.append(auroc_pixel)
         obj_auroc_image_list.append(auroc)
         obj_ap_image_list.append(ap)
+        results[obj_name] = {
+            "image_auroc": auroc,
+            "image_ap": ap,
+            "pixel_auroc": auroc_pixel,
+            "pixel_ap": ap_pixel,
+            "num_parameters": count_parameters(model, model_seg),
+            "model_size_mb": model_size_mb(model, model_seg),
+            "train_time_s": load_train_time(checkpoint_path, run_name),
+            "inference_time_ms_per_image": inference_time / len(dataset) * 1000,
+        }
         print(obj_name)
         print("AUC Image:  " +str(auroc))
         print("AP Image:  " +str(ap))
@@ -141,7 +172,7 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
     print("AUC Pixel mean:  " + str(np.mean(obj_auroc_pixel_list)))
     print("AP Pixel mean:  " + str(np.mean(obj_ap_pixel_list)))
 
-    write_results_to_file(run_name, obj_auroc_image_list, obj_auroc_pixel_list, obj_ap_image_list, obj_ap_pixel_list)
+    save_results(results, base_model_name)
 
 if __name__=="__main__":
     import argparse

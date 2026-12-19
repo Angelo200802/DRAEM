@@ -51,4 +51,16 @@ with pretrained models can be run with:
 python test_DRAEM.py --gpu_id 0 --base_model_name "DRAEM_seg_large_ae_large_0.0001_800_bs8" --data_path ./datasets/mvtec/ --checkpoint_path ./checkpoints/DRAEM_checkpoints/
 ```
 
+The script saves the results to **./outputs/<base_model_name>_metrics.json**. The keys are the object classes, plus **mean**
+with the mean over the classes. Each one contains:
 
+| Key | Description |
+| --- | --- |
+| image_auroc, image_ap | Image-level AUROC and Average Precision |
+| pixel_auroc, pixel_ap | Pixel-level AUROC and Average Precision |
+| num_parameters, model_size_mb | Parameters and size in memory of the two networks together (1 MB = 1024^2 bytes) |
+| train_time_s | Training time in seconds, data loading included and checkpoint saving excluded |
+| inference_time_ms_per_image | Mean inference time per image (batch size 1), data loading excluded |
+
+The training time is measured by **train_DRAEM.py** and stored next to the checkpoints in a **_train_time.json** file. It is
+null for models trained without it, such as the pretrained ones.

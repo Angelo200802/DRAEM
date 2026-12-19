@@ -5,7 +5,9 @@ from torch import optim
 from tensorboard_visualizer import TensorboardVisualizer
 from model_unet import ReconstructiveSubNetwork, DiscriminativeSubNetwork
 from loss import FocalLoss, SSIM
+import json
 import os
+import time
 
 def get_lr(optimizer):
     for param_group in optimizer.param_groups:
@@ -56,8 +58,10 @@ def train_on_device(obj_names, args):
                                 shuffle=True, num_workers=16)
 
         n_iter = 0
+        train_time = 0.0
         for epoch in range(args.epochs):
             print("Epoch: "+str(epoch))
+            epoch_start = time.perf_counter()
             for i_batch, sample_batched in enumerate(dataloader):
                 gray_batch = sample_batched["image"].cuda()
                 aug_gray_batch = sample_batched["augmented_image"].cuda()
@@ -97,8 +101,15 @@ def train_on_device(obj_names, args):
 
             scheduler.step()
 
+            # CUDA calls are asynchronous: wait for them to finish before reading the clock
+            torch.cuda.synchronize()
+            train_time += time.perf_counter() - epoch_start
+
             torch.save(model.state_dict(), os.path.join(args.checkpoint_path, run_name+".pckl"))
             torch.save(model_seg.state_dict(), os.path.join(args.checkpoint_path, run_name+"_seg.pckl"))
+            # Read by test_DRAEM.py
+            with open(os.path.join(args.checkpoint_path, run_name+"_train_time.json"), 'w') as file:
+                json.dump({"train_time_s": train_time, "epochs": epoch + 1}, file)
 
 
 if __name__=="__main__":
