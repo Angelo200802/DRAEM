@@ -14,6 +14,11 @@ if not hasattr(np, "sctypes"):
         "others": [bool, object, bytes, str],
     }
 import imgaug.augmenters as iaa
+
+# imgaug passes the cutoff as a one-element array, which recent NumPy versions do not convert to a number
+_autocontrast_pil = iaa.pillike._autocontrast_pil
+iaa.pillike._autocontrast_pil = lambda image, cutoff, ignore: _autocontrast_pil(image, np.ravel(cutoff)[0].item(), ignore)
+
 from perlin import rand_perlin_2d_np
 
 class MVTecDRAEMTestDataset(Dataset):
