@@ -2,6 +2,9 @@ import torch
 import torch.nn.functional as F
 from data_loader import MVTecDRAEMTestDataset
 from torch.utils.data import DataLoader
+import mlflow
+from mlflow.exceptions import MlflowException
+from mlflow_visualizer import setup_mlflow
 import numpy as np
 from sklearn.metrics import roc_auc_score, average_precision_score
 from model_unet import ReconstructiveSubNetwork, DiscriminativeSubNetwork
@@ -19,14 +22,29 @@ def model_size_mb(*models):
     return size / 1024 ** 2
 
 
-def load_train_time(checkpoint_path, run_name):
+def load_train_info(checkpoint_path, run_name):
     # Written by train_DRAEM.py. Not available for models trained without it, e.g. the pretrained ones.
-    time_path = os.path.join(checkpoint_path, run_name+"_train_time.json")
-    if not os.path.exists(time_path):
-        print("Training time not found: " + time_path)
-        return None
-    with open(time_path) as file:
-        return json.load(file)["train_time_s"]
+    info_path = os.path.join(checkpoint_path, run_name+"_train_time.json")
+    if not os.path.exists(info_path):
+        print("Training info not found: " + info_path)
+        return {}
+    with open(info_path) as file:
+        return json.load(file)
+
+
+def log_results_to_mlflow(obj_results, obj_name, base_model_name, run_id):
+    # Add the results to the training run, or to a new run if the training one is not available
+    try:
+        if run_id is not None:
+            mlflow.get_run(run_id)
+    except MlflowException:
+        print("MLflow training run not found: " + run_id)
+        run_id = None
+    if run_id is None:
+        with mlflow.start_run(run_name=base_model_name+"_"+obj_name+"_test") as run:
+            mlflow.log_params({"class": obj_name, "base_model_name": base_model_name})
+        run_id = run.info.run_id
+    mlflow.log_metrics({k: v for k, v in obj_results.items() if v is not None}, run_id=run_id)
 
 
 def predict(model, model_seg, gray_batch):
@@ -40,15 +58,22 @@ def predict(model, model_seg, gray_batch):
 
 
 def save_results(results, base_model_name):
+    if not os.path.exists('./outputs/'):
+        os.makedirs('./outputs/')
+    json_path = os.path.join('./outputs/', base_model_name+"_metrics.json")
+
+    # Keep the classes tested in previous executions, so that they can be tested one at a time
+    if os.path.exists(json_path):
+        with open(json_path) as file:
+            results = {**json.load(file), **results}
+        results.pop("mean", None)
+
     # One entry per object class, plus a "mean" entry with the mean over the classes
     mean = {}
     for metric in next(iter(results.values())):
         values = [r[metric] for r in results.values() if r[metric] is not None]
         mean[metric] = sum(values) / len(values) if values else None
 
-    if not os.path.exists('./outputs/'):
-        os.makedirs('./outputs/')
-    json_path = os.path.join('./outputs/', base_model_name+"_metrics.json")
     with open(json_path, 'w') as file:
         json.dump({**results, "mean": mean}, file, indent=4)
     print("Results saved to " + json_path)
@@ -149,6 +174,7 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
         obj_auroc_pixel_list.append(auroc_pixel)
         obj_auroc_image_list.append(auroc)
         obj_ap_image_list.append(ap)
+        train_info = load_train_info(checkpoint_path, run_name)
         results[obj_name] = {
             "image_auroc": auroc,
             "image_ap": ap,
@@ -156,9 +182,10 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
             "pixel_ap": ap_pixel,
             "num_parameters": count_parameters(model, model_seg),
             "model_size_mb": model_size_mb(model, model_seg),
-            "train_time_s": load_train_time(checkpoint_path, run_name),
+            "train_time_s": train_info.get("train_time_s"),
             "inference_time_ms_per_image": inference_time / len(dataset) * 1000,
         }
+        log_results_to_mlflow(results[obj_name], obj_name, base_model_name, train_info.get("mlflow_run_id"))
         print(obj_name)
         print("AUC Image:  " +str(auroc))
         print("AP Image:  " +str(ap))
@@ -179,9 +206,12 @@ if __name__=="__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument('--gpu_id', action='store', type=int, required=True)
+    parser.add_argument('--obj_id', action='store', type=int, default=-1, choices=range(-1, 15), metavar='OBJ_ID',
+                        help='Class to test, with the same ids as train_DRAEM.py (0-14). -1 tests all the classes')
     parser.add_argument('--base_model_name', action='store', type=str, required=True)
     parser.add_argument('--data_path', action='store', type=str, required=True)
     parser.add_argument('--checkpoint_path', action='store', type=str, required=True)
+    parser.add_argument('--log_path', action='store', type=str, default='./logs/')
 
     args = parser.parse_args()
 
@@ -202,5 +232,8 @@ if __name__=="__main__":
                  'wood'
                  ]
 
+    picked_classes = obj_list if args.obj_id == -1 else [obj_list[args.obj_id]]
+
+    setup_mlflow(args.log_path)
     with torch.cuda.device(args.gpu_id):
-        test(obj_list,args.data_path, args.checkpoint_path, args.base_model_name)
+        test(picked_classes, args.data_path, args.checkpoint_path, args.base_model_name)

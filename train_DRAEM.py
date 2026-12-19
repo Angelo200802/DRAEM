@@ -2,12 +2,16 @@ import torch
 from data_loader import MVTecDRAEMTrainDataset
 from torch.utils.data import DataLoader
 from torch import optim
-from tensorboard_visualizer import TensorboardVisualizer
+import mlflow
+from mlflow_visualizer import MLflowVisualizer, setup_mlflow
 from model_unet import ReconstructiveSubNetwork, DiscriminativeSubNetwork
 from loss import FocalLoss, SSIM
 import json
 import os
 import time
+
+# The losses (and the images, with --visualize) are logged every LOG_EVERY epochs
+LOG_EVERY = 10
 
 def get_lr(optimizer):
     for param_group in optimizer.param_groups:
@@ -26,13 +30,12 @@ def train_on_device(obj_names, args):
     if not os.path.exists(args.checkpoint_path):
         os.makedirs(args.checkpoint_path)
 
-    if not os.path.exists(args.log_path):
-        os.makedirs(args.log_path)
+    setup_mlflow(args.log_path)
 
     for obj_name in obj_names:
-        run_name = 'DRAEM_test_'+str(args.lr)+'_'+str(args.epochs)+'_bs'+str(args.bs)+"_"+obj_name+'_'
+        run_name = 'DRAEM_test_'+str(args.model_name)+"_"+obj_name+'_'
 
-        visualizer = TensorboardVisualizer(log_dir=os.path.join(args.log_path, run_name+"/"))
+        visualizer = MLflowVisualizer()
 
         model = ReconstructiveSubNetwork(in_channels=3, out_channels=3)
         model.cuda()
@@ -57,59 +60,68 @@ def train_on_device(obj_names, args):
         dataloader = DataLoader(dataset, batch_size=args.bs,
                                 shuffle=True, num_workers=16)
 
-        n_iter = 0
-        train_time = 0.0
-        for epoch in range(args.epochs):
-            print("Epoch: "+str(epoch))
-            epoch_start = time.perf_counter()
-            for i_batch, sample_batched in enumerate(dataloader):
-                gray_batch = sample_batched["image"].cuda()
-                aug_gray_batch = sample_batched["augmented_image"].cuda()
-                anomaly_mask = sample_batched["anomaly_mask"].cuda()
+        with mlflow.start_run(run_name=run_name) as run:
+            mlflow.log_params({"class": obj_name, "epochs": args.epochs, "lr": args.lr, "bs": args.bs})
 
-                gray_rec = model(aug_gray_batch)
-                joined_in = torch.cat((gray_rec, aug_gray_batch), dim=1)
+            train_time = 0.0
+            for epoch in range(args.epochs):
+                print("Epoch: "+str(epoch))
+                epoch_start = time.perf_counter()
+                epoch_losses = {"l2_loss": 0.0, "ssim_loss": 0.0, "segment_loss": 0.0}
+                for i_batch, sample_batched in enumerate(dataloader):
+                    gray_batch = sample_batched["image"].cuda()
+                    aug_gray_batch = sample_batched["augmented_image"].cuda()
+                    anomaly_mask = sample_batched["anomaly_mask"].cuda()
 
-                out_mask = model_seg(joined_in)
-                out_mask_sm = torch.softmax(out_mask, dim=1)
+                    gray_rec = model(aug_gray_batch)
+                    joined_in = torch.cat((gray_rec, aug_gray_batch), dim=1)
 
-                l2_loss = loss_l2(gray_rec,gray_batch)
-                ssim_loss = loss_ssim(gray_rec, gray_batch)
+                    out_mask = model_seg(joined_in)
+                    out_mask_sm = torch.softmax(out_mask, dim=1)
 
-                segment_loss = loss_focal(out_mask_sm, anomaly_mask)
-                loss = l2_loss + ssim_loss + segment_loss
+                    l2_loss = loss_l2(gray_rec,gray_batch)
+                    ssim_loss = loss_ssim(gray_rec, gray_batch)
 
-                optimizer.zero_grad()
+                    segment_loss = loss_focal(out_mask_sm, anomaly_mask)
+                    loss = l2_loss + ssim_loss + segment_loss
 
-                loss.backward()
-                optimizer.step()
+                    optimizer.zero_grad()
 
-                if args.visualize and n_iter % 200 == 0:
-                    visualizer.plot_loss(l2_loss, n_iter, loss_name='l2_loss')
-                    visualizer.plot_loss(ssim_loss, n_iter, loss_name='ssim_loss')
-                    visualizer.plot_loss(segment_loss, n_iter, loss_name='segment_loss')
-                if args.visualize and n_iter % 400 == 0:
-                    t_mask = out_mask_sm[:, 1:, :, :]
-                    visualizer.visualize_image_batch(aug_gray_batch, n_iter, image_name='batch_augmented')
-                    visualizer.visualize_image_batch(gray_batch, n_iter, image_name='batch_recon_target')
-                    visualizer.visualize_image_batch(gray_rec, n_iter, image_name='batch_recon_out')
-                    visualizer.visualize_image_batch(anomaly_mask, n_iter, image_name='mask_target')
-                    visualizer.visualize_image_batch(t_mask, n_iter, image_name='mask_out')
+                    loss.backward()
+                    optimizer.step()
 
+                    epoch_losses["l2_loss"] += l2_loss.detach()
+                    epoch_losses["ssim_loss"] += ssim_loss.detach()
+                    epoch_losses["segment_loss"] += segment_loss.detach()
 
-                n_iter +=1
+                scheduler.step()
 
-            scheduler.step()
+                # CUDA calls are asynchronous: wait for them to finish before reading the clock
+                torch.cuda.synchronize()
+                train_time += time.perf_counter() - epoch_start
 
-            # CUDA calls are asynchronous: wait for them to finish before reading the clock
-            torch.cuda.synchronize()
-            train_time += time.perf_counter() - epoch_start
+                n_epoch = epoch + 1
+                if n_epoch % LOG_EVERY == 0 or n_epoch == args.epochs:
+                    for loss_name, loss_sum in epoch_losses.items():
+                        # Mean over the batches of the epoch
+                        visualizer.plot_loss(loss_sum / len(dataloader), n_epoch, loss_name=loss_name)
+                    if args.visualize:
+                        # Last batch of the epoch
+                        t_mask = out_mask_sm[:, 1:, :, :]
+                        visualizer.visualize_image_batch(aug_gray_batch, n_epoch, image_name='batch_augmented')
+                        visualizer.visualize_image_batch(gray_batch, n_epoch, image_name='batch_recon_target')
+                        visualizer.visualize_image_batch(gray_rec, n_epoch, image_name='batch_recon_out')
+                        visualizer.visualize_image_batch(anomaly_mask, n_epoch, image_name='mask_target')
+                        visualizer.visualize_image_batch(t_mask, n_epoch, image_name='mask_out')
 
-            torch.save(model.state_dict(), os.path.join(args.checkpoint_path, run_name+".pckl"))
-            torch.save(model_seg.state_dict(), os.path.join(args.checkpoint_path, run_name+"_seg.pckl"))
-            # Read by test_DRAEM.py
-            with open(os.path.join(args.checkpoint_path, run_name+"_train_time.json"), 'w') as file:
-                json.dump({"train_time_s": train_time, "epochs": epoch + 1}, file)
+                torch.save(model.state_dict(), os.path.join(args.checkpoint_path, run_name+".pckl"))
+                torch.save(model_seg.state_dict(), os.path.join(args.checkpoint_path, run_name+"_seg.pckl"))
+                # Read by test_DRAEM.py
+                with open(os.path.join(args.checkpoint_path, run_name+"_train_time.json"), 'w') as file:
+                    json.dump({"train_time_s": train_time, "epochs": epoch + 1,
+                               "mlflow_run_id": run.info.run_id}, file)
+
+            mlflow.log_metric("train_time_s", train_time)
 
 
 if __name__=="__main__":
@@ -126,6 +138,7 @@ if __name__=="__main__":
     parser.add_argument('--checkpoint_path', action='store', type=str, required=True)
     parser.add_argument('--log_path', action='store', type=str, required=True)
     parser.add_argument('--visualize', action='store_true')
+    parser.add_argument("--model_name", action='store', type=str, required=True)
 
     args = parser.parse_args()
 

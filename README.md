@@ -26,11 +26,12 @@ to download the MVTec and the DTD datasets to the **datasets** folder in the pro
 Pass the folder containing the training dataset to the **train_DRAEM.py** script as the --data_path argument and the
 folder locating the anomaly source images as the --anomaly_source_path argument. 
 The training script also requires the batch size (--bs), learning rate (--lr), epochs (--epochs), path to store checkpoints
-(--checkpoint_path) and path to store logs (--log_path).
+(--checkpoint_path) and path to store the MLflow logs (--log_path). The checkpoint files are named
+**DRAEM_test_<model_name>**, which is the --base_model_name to use for testing. Add --visualize to also log images during training.
 Example:
 
 ```
-python train_DRAEM.py --gpu_id 0 --obj_id -1 --lr 0.0001 --bs 8 --epochs 700 --data_path ./datasets/mvtec/ --anomaly_source_path ./datasets/dtd/images/ --checkpoint_path ./checkpoints/ --log_path ./logs/
+python train_DRAEM.py --gpu_id 0 --obj_id -1 --lr 0.0001 --bs 8 --epochs 700 --data_path ./datasets/mvtec/ --anomaly_source_path ./datasets/dtd/images/ --checkpoint_path ./checkpoints/ --log_path ./logs/ --model_name "0.0001_700_bs8"
 ```
 
 The conda environement used in the project is decsribed in **requirements.txt**.
@@ -51,8 +52,14 @@ with pretrained models can be run with:
 python test_DRAEM.py --gpu_id 0 --base_model_name "DRAEM_seg_large_ae_large_0.0001_800_bs8" --data_path ./datasets/mvtec/ --checkpoint_path ./checkpoints/DRAEM_checkpoints/
 ```
 
+All the classes are tested by default. To test a single one, add --obj_id with the same id used for training:
+
+| 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| capsule | bottle | carpet | leather | pill | transistor | tile | cable | zipper | toothbrush | metal_nut | hazelnut | screw | grid | wood |
+
 The script saves the results to **./outputs/<base_model_name>_metrics.json**. The keys are the object classes, plus **mean**
-with the mean over the classes. Each one contains:
+with the mean over the classes in the file. Testing a class again replaces only its results. Each one contains:
 
 | Key | Description |
 | --- | --- |
@@ -64,3 +71,24 @@ with the mean over the classes. Each one contains:
 
 The training time is measured by **train_DRAEM.py** and stored next to the checkpoints in a **_train_time.json** file. It is
 null for models trained without it, such as the pretrained ones.
+
+## Experiment tracking
+Training and testing are tracked with [MLflow](https://mlflow.org/), in the **DRAEM** experiment. There is one run per object class, with:
+- the parameters: class, epochs, lr and bs;
+- the training losses (mean over the epoch), every 10 epochs and at the last one. With --visualize, also the images of the last batch
+  of the same epochs;
+- the results of **test_DRAEM.py**, which are added to the run of the training. If that run is not found in --log_path
+  (default ./logs/, use the same folder as in training), they go to a new run.
+
+Everything is saved in the --log_path folder. To open the dashboard on http://localhost:5000:
+```
+python mlflow_dashboard.py --log_path ./logs/
+```
+
+### Training on Kaggle
+Use `--log_path /kaggle/working/logs/` for both training and testing, then create an archive in the last cell of the notebook:
+```
+!cd /kaggle/working && zip -qr logs.zip logs
+```
+Download **logs.zip** from the notebook output, extract it and run the command above on the extracted folder. The MLflow version
+installed locally must not be older than the one on Kaggle.
