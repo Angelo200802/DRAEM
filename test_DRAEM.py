@@ -7,7 +7,7 @@ from mlflow.exceptions import MlflowException
 from mlflow_visualizer import setup_mlflow
 import numpy as np
 from sklearn.metrics import roc_auc_score, average_precision_score
-from model_unet import ReconstructiveSubNetwork, DiscriminativeSubNetwork
+from model_unet import RECONSTRUCTIVE_NETWORKS, get_reconstructive_network, DiscriminativeSubNetwork
 import json
 import os
 import time
@@ -32,7 +32,7 @@ def load_train_info(checkpoint_path, run_name):
         return json.load(file)
 
 
-def log_results_to_mlflow(obj_results, obj_name, base_model_name, run_id):
+def log_results_to_mlflow(obj_results, obj_name, base_model_name, reconstructive, run_id):
     # Add the results to the training run, or to a new run if the training one is not available
     try:
         if run_id is not None:
@@ -42,7 +42,8 @@ def log_results_to_mlflow(obj_results, obj_name, base_model_name, run_id):
         run_id = None
     if run_id is None:
         with mlflow.start_run(run_name=base_model_name+"_"+obj_name+"_test") as run:
-            mlflow.log_params({"class": obj_name, "base_model_name": base_model_name})
+            mlflow.log_params({"class": obj_name, "base_model_name": base_model_name,
+                               "reconstructive": reconstructive})
         run_id = run.info.run_id
     mlflow.log_metrics({k: v for k, v in obj_results.items() if v is not None}, run_id=run_id)
 
@@ -79,7 +80,7 @@ def save_results(results, base_model_name):
     print("Results saved to " + json_path)
 
 
-def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
+def test(obj_names, mvtec_path, checkpoint_path, base_model_name, reconstructive):
     obj_ap_pixel_list = []
     obj_auroc_pixel_list = []
     obj_ap_image_list = []
@@ -89,7 +90,7 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
         img_dim = 256
         run_name = base_model_name+"_"+obj_name+'_'
 
-        model = ReconstructiveSubNetwork(in_channels=3, out_channels=3)
+        model = get_reconstructive_network(reconstructive)
         model.load_state_dict(torch.load(os.path.join(checkpoint_path,run_name+".pckl"), map_location='cuda:0'))
         model.cuda()
         model.eval()
@@ -185,7 +186,7 @@ def test(obj_names, mvtec_path, checkpoint_path, base_model_name):
             "train_time_s": train_info.get("train_time_s"),
             "inference_time_ms_per_image": inference_time / len(dataset) * 1000,
         }
-        log_results_to_mlflow(results[obj_name], obj_name, base_model_name, train_info.get("mlflow_run_id"))
+        log_results_to_mlflow(results[obj_name], obj_name, base_model_name, reconstructive, train_info.get("mlflow_run_id"))
         print(obj_name)
         print("AUC Image:  " +str(auroc))
         print("AP Image:  " +str(ap))
@@ -209,6 +210,8 @@ if __name__=="__main__":
     parser.add_argument('--obj_id', action='store', type=int, default=-1, choices=range(-1, 15), metavar='OBJ_ID',
                         help='Class to test, with the same ids as train_DRAEM.py (0-14). -1 tests all the classes')
     parser.add_argument('--base_model_name', action='store', type=str, required=True)
+    parser.add_argument('--reconstructive', action='store', type=str, required=True, choices=RECONSTRUCTIVE_NETWORKS,
+                        help='Reconstructive network used in training')
     parser.add_argument('--data_path', action='store', type=str, required=True)
     parser.add_argument('--checkpoint_path', action='store', type=str, required=True)
     parser.add_argument('--log_path', action='store', type=str, default='./logs/')
@@ -236,4 +239,4 @@ if __name__=="__main__":
 
     setup_mlflow(args.log_path)
     with torch.cuda.device(args.gpu_id):
-        test(picked_classes, args.data_path, args.checkpoint_path, args.base_model_name)
+        test(picked_classes, args.data_path, args.checkpoint_path, args.base_model_name, args.reconstructive)

@@ -4,7 +4,7 @@ from torch.utils.data import DataLoader
 from torch import optim
 import mlflow
 from mlflow_visualizer import MLflowVisualizer, setup_mlflow
-from model_unet import ReconstructiveSubNetwork, DiscriminativeSubNetwork
+from model_unet import RECONSTRUCTIVE_NETWORKS, get_reconstructive_network, DiscriminativeSubNetwork
 from loss import FocalLoss, SSIM
 import json
 import os
@@ -38,7 +38,7 @@ def train_on_device(obj_names, args):
 
         visualizer = MLflowVisualizer()
 
-        model = ReconstructiveSubNetwork(in_channels=3, out_channels=3, base_width=32)
+        model = get_reconstructive_network(args.reconstructive)
         model.cuda()
         model.apply(weights_init)
 
@@ -62,7 +62,8 @@ def train_on_device(obj_names, args):
                                 shuffle=True, num_workers=4)
 
         with mlflow.start_run(run_name=run_name) as run:
-            mlflow.log_params({"class": obj_name, "epochs": args.epochs, "lr": args.lr, "bs": args.bs})
+            mlflow.log_params({"class": obj_name, "epochs": args.epochs, "lr": args.lr, "bs": args.bs,
+                               "reconstructive": args.reconstructive})
 
             train_time = 0.0
             for epoch in range(args.epochs):
@@ -140,6 +141,8 @@ if __name__=="__main__":
     parser.add_argument('--log_path', action='store', type=str, required=True)
     parser.add_argument('--visualize', action='store_true')
     parser.add_argument("--model_name", action='store', type=str, required=True)
+    parser.add_argument('--reconstructive', action='store', type=str, required=True, choices=RECONSTRUCTIVE_NETWORKS,
+                        help='Reconstructive network to train')
 
     args = parser.parse_args()
 

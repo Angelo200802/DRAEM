@@ -28,17 +28,21 @@ folder locating the anomaly source images as the --anomaly_source_path argument.
 The training script also requires the batch size (--bs), learning rate (--lr), epochs (--epochs), path to store checkpoints
 (--checkpoint_path) and path to store the MLflow logs (--log_path). The checkpoint files are named
 **DRAEM_test_<model_name>**, which is the --base_model_name to use for testing. Add --visualize to also log images during training.
+
+The reconstructive network is selected with --reconstructive, both in training and in testing: **basewidth32** or **basewidth64**.
+The options are defined in **get_reconstructive_network** in **model_unet.py**.
 Example:
 
 ```
-python train_DRAEM.py --gpu_id 0 --obj_id -1 --lr 0.0001 --bs 8 --epochs 700 --data_path ./datasets/mvtec/ --anomaly_source_path ./datasets/dtd/images/ --checkpoint_path ./checkpoints/ --log_path ./logs/ --model_name "0.0001_700_bs8"
+python train_DRAEM.py --gpu_id 0 --obj_id -1 --lr 0.0001 --bs 8 --epochs 700 --data_path ./datasets/mvtec/ --anomaly_source_path ./datasets/dtd/images/ --checkpoint_path ./checkpoints/ --log_path ./logs/ --model_name "0.0001_700_bs8_rec32" --reconstructive basewidth32
 ```
 
 The conda environement used in the project is decsribed in **requirements.txt**.
 
 ## Pretrained models
 Pretrained DRAEM models for each class of the MVTec anomaly detection dataset are available [here](https://drive.google.com/uc?id=1eOE8wXNihjsiDvDANHFbg_mQkLesDrs1).
-To download the pretrained models directly see **./scripts/download_pretrained.sh**.
+To download the pretrained models directly see **./scripts/download_pretrained.sh**. They use a reconstructive network with base width
+128, which is not among the current options of --reconstructive: it has to be added to test them.
 
 The pretrained models achieve a 98.1 image-level ROC AUC, 97.5 pixel-wise ROC AUC and a 68.9 pixel-wise AP.
 
@@ -46,10 +50,10 @@ The pretrained models achieve a 98.1 image-level ROC AUC, 97.5 pixel-wise ROC AU
 ## Evaluating
 The test script requires the --gpu_id arguments, the name of the checkpoint files (--base_model_name) for trained models, the 
 location of the MVTec anomaly detection dataset (--data_path) and the folder where the checkpoint files are located (--checkpoint_path)
-with pretrained models can be run with:
+and can be run with:
 
 ```
-python test_DRAEM.py --gpu_id 0 --base_model_name "DRAEM_seg_large_ae_large_0.0001_800_bs8" --data_path ./datasets/mvtec/ --checkpoint_path ./checkpoints/DRAEM_checkpoints/
+python test_DRAEM.py --gpu_id 0 --base_model_name "DRAEM_test_0.0001_700_bs8_rec32" --reconstructive basewidth32 --data_path ./datasets/mvtec/ --checkpoint_path ./checkpoints/
 ```
 
 All the classes are tested by default. To test a single one, add --obj_id with the same id used for training:
@@ -74,7 +78,7 @@ null for models trained without it, such as the pretrained ones.
 
 ## Experiment tracking
 Training and testing are tracked with [MLflow](https://mlflow.org/), in the **DRAEM** experiment. There is one run per object class, with:
-- the parameters: class, epochs, lr and bs;
+- the parameters: class, epochs, lr, bs and reconstructive;
 - the training losses (mean over the epoch), every 10 epochs and at the last one;
 - with --visualize, the images of the last batch of the epoch, every 100 epochs and at the last one;
 - the results of **test_DRAEM.py**, which are added to the run of the training. If that run is not found in --log_path

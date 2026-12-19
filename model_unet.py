@@ -13,6 +13,17 @@ class ReconstructiveSubNetwork(nn.Module):
         output = self.decoder(b5)
         return output
 
+# Names accepted by get_reconstructive_network
+RECONSTRUCTIVE_NETWORKS = ["basewidth32", "basewidth64"]
+
+
+def get_reconstructive_network(name):
+    if name == "basewidth32":
+        return ReconstructiveSubNetwork(in_channels=3, out_channels=3, base_width=32)
+    else:
+        return ReconstructiveSubNetwork(in_channels=3, out_channels=3, base_width=64)
+
+
 class DiscriminativeSubNetwork(nn.Module):
     def __init__(self,in_channels=3, out_channels=3, base_channels=64, out_features=False):
         super(DiscriminativeSubNetwork, self).__init__()
