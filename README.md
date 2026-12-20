@@ -70,7 +70,7 @@ with the mean over the classes in the file. Testing a class again replaces only 
 | image_auroc, image_ap | Image-level AUROC and Average Precision |
 | pixel_auroc, pixel_ap | Pixel-level AUROC and Average Precision |
 | num_parameters, model_size_mb | Parameters and size in memory of the two networks together (1 MB = 1024^2 bytes) |
-| train_time_s | Training time in seconds, data loading included and checkpoint saving excluded |
+| train_time_s | Training time in seconds, augmentation included. The initial loading of the images in memory and the checkpoint saving are excluded |
 | inference_time_ms_per_image | Mean inference time per image (batch size 1), data loading excluded |
 
 The training time is measured by **train_DRAEM.py** and stored next to the checkpoints in a **_train_time.json** file. It is
@@ -96,3 +96,6 @@ Use `--log_path /kaggle/working/logs/` for both training and testing, then creat
 ```
 Download **logs.zip** from the notebook output, extract it and run the command above on the extracted folder. The MLflow version
 installed locally must not be older than the one on Kaggle.
+
+Every new session starts with an empty **/kaggle/working**. To add the new runs to the previous ones, copy the **logs** folder of the
+previous session to **/kaggle/working/logs** before training.

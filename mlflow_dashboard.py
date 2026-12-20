@@ -1,23 +1,10 @@
 """Opens the MLflow dashboard on a log folder, also when it was created on another machine (e.g. Kaggle)."""
 import argparse
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
-
-def relocate_artifacts(log_dir):
-    # MLflow stores absolute artifact paths: make them point to the current position of the folder
-    artifact_root = (log_dir / "mlartifacts").as_uri()
-    connection = sqlite3.connect(log_dir / "mlflow.db")
-    with connection:
-        for table, key, column in [("experiments", "experiment_id", "artifact_location"),
-                                   ("runs", "run_uuid", "artifact_uri")]:
-            for row_id, uri in connection.execute(f"SELECT {key}, {column} FROM {table}").fetchall():
-                if uri and "/mlartifacts" in uri:
-                    new_uri = artifact_root + uri.rpartition("/mlartifacts")[2]
-                    connection.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?", (new_uri, row_id))
-    connection.close()
+from mlflow_visualizer import relocate_artifacts
 
 
 if __name__=="__main__":

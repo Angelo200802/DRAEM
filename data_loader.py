@@ -1,4 +1,6 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import numpy as np
 from torch.utils.data import Dataset
 import torch
@@ -20,6 +22,26 @@ _autocontrast_pil = iaa.pillike._autocontrast_pil
 iaa.pillike._autocontrast_pil = lambda image, cutoff, ignore: _autocontrast_pil(image, np.ravel(cutoff)[0].item(), ignore)
 
 from perlin import rand_perlin_2d_np
+
+def load_images(paths, resize_shape):
+    # Load all the images, already resized, in a single uint8 array: the DataLoader workers share it without copying it.
+    # The internal threads of OpenCV are disabled because they can block the workers, which are forked from this process.
+    cv2.setNumThreads(0)
+    images = np.empty((len(paths), resize_shape[0], resize_shape[1], 3), dtype=np.uint8)
+
+    def load(i):
+        images[i] = cv2.resize(cv2.imread(paths[i]), dsize=(resize_shape[1], resize_shape[0]))
+
+    with ThreadPoolExecutor() as executor:
+        list(executor.map(load, range(len(paths))))
+    return images
+
+
+@lru_cache(maxsize=1)
+def load_anomaly_sources(paths, resize_shape):
+    # The anomaly sources are the same for all the object classes: load them only once
+    return load_images(paths, resize_shape)
+
 
 class MVTecDRAEMTestDataset(Dataset):
 
@@ -91,6 +113,10 @@ class MVTecDRAEMTrainDataset(Dataset):
 
         self.anomaly_source_paths = sorted(glob.glob(anomaly_source_path+"/*/*.jpg"))
 
+        print("Loading %d images and %d anomaly sources in memory" % (len(self.image_paths), len(self.anomaly_source_paths)))
+        self.images = load_images(self.image_paths, resize_shape)
+        self.anomaly_sources = load_anomaly_sources(tuple(self.anomaly_source_paths), tuple(resize_shape))
+
         self.augmenters = [iaa.GammaContrast((0.5,2.0),per_channel=True),
                       iaa.MultiplyAndAddToBrightness(mul=(0.8,1.2),add=(-30,30)),
                       iaa.pillike.EnhanceSharpness(),
@@ -118,13 +144,10 @@ class MVTecDRAEMTrainDataset(Dataset):
                              )
         return aug
 
-    def augment_image(self, image, anomaly_source_path):
+    def augment_image(self, image, anomaly_source_img):
         aug = self.randAugmenter()
         perlin_scale = 6
         min_perlin_scale = 0
-        anomaly_source_img = cv2.imread(anomaly_source_path)
-        anomaly_source_img = cv2.resize(anomaly_source_img, dsize=(self.resize_shape[1], self.resize_shape[0]))
-
         anomaly_img_augmented = aug(image=anomaly_source_img)
         perlin_scalex = 2 ** (torch.randint(min_perlin_scale, perlin_scale, (1,)).numpy()[0])
         perlin_scaley = 2 ** (torch.randint(min_perlin_scale, perlin_scale, (1,)).numpy()[0])
@@ -155,16 +178,13 @@ class MVTecDRAEMTrainDataset(Dataset):
                 has_anomaly=0.0
             return augmented_image, msk, np.array([has_anomaly],dtype=np.float32)
 
-    def transform_image(self, image_path, anomaly_source_path):
-        image = cv2.imread(image_path)
-        image = cv2.resize(image, dsize=(self.resize_shape[1], self.resize_shape[0]))
-
+    def transform_image(self, image, anomaly_source_img):
         do_aug_orig = torch.rand(1).numpy()[0] > 0.7
         if do_aug_orig:
             image = self.rot(image=image)
 
         image = np.array(image).reshape((image.shape[0], image.shape[1], image.shape[2])).astype(np.float32) / 255.0
-        augmented_image, anomaly_mask, has_anomaly = self.augment_image(image, anomaly_source_path)
+        augmented_image, anomaly_mask, has_anomaly = self.augment_image(image, anomaly_source_img)
         augmented_image = np.transpose(augmented_image, (2, 0, 1))
         image = np.transpose(image, (2, 0, 1))
         anomaly_mask = np.transpose(anomaly_mask, (2, 0, 1))
@@ -173,8 +193,8 @@ class MVTecDRAEMTrainDataset(Dataset):
     def __getitem__(self, idx):
         idx = torch.randint(0, len(self.image_paths), (1,)).item()
         anomaly_source_idx = torch.randint(0, len(self.anomaly_source_paths), (1,)).item()
-        image, augmented_image, anomaly_mask, has_anomaly = self.transform_image(self.image_paths[idx],
-                                                                           self.anomaly_source_paths[anomaly_source_idx])
+        image, augmented_image, anomaly_mask, has_anomaly = self.transform_image(self.images[idx],
+                                                                           self.anomaly_sources[anomaly_source_idx])
         sample = {'image': image, "anomaly_mask": anomaly_mask,
                   'augmented_image': augmented_image, 'has_anomaly': has_anomaly, 'idx': idx}
 
