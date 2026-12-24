@@ -3,10 +3,11 @@ import torch.nn as nn
 
 
 class ReconstructiveSubNetwork(nn.Module):
-    def __init__(self,in_channels=3, out_channels=3, base_width=128):
+    def __init__(self, encoder: nn.Module, decoder: nn.Module):
         super(ReconstructiveSubNetwork, self).__init__()
-        self.encoder = EncoderReconstructive(in_channels, base_width)
-        self.decoder = DecoderReconstructive(base_width, out_channels=out_channels)
+        # The attribute names are part of the checkpoint keys (encoder.*, decoder.*)
+        self.encoder = encoder
+        self.decoder = decoder
 
     def forward(self, x):
         b5 = self.encoder(x)
@@ -17,11 +18,14 @@ class ReconstructiveSubNetwork(nn.Module):
 RECONSTRUCTIVE_NETWORKS = ["basewidth32", "basewidth64"]
 
 
-def get_reconstructive_network(name):
+def get_reconstructive_network(name, in_channels=3, out_channels=3):
     if name == "basewidth32":
-        return ReconstructiveSubNetwork(in_channels=3, out_channels=3, base_width=32)
+        base_width = 32
     else:
-        return ReconstructiveSubNetwork(in_channels=3, out_channels=3, base_width=64)
+        base_width = 64
+    encoder = EncoderReconstructive(in_channels, base_width)
+    decoder = DecoderReconstructive(base_width, out_channels=out_channels)
+    return ReconstructiveSubNetwork(encoder, decoder)
 
 
 class DiscriminativeSubNetwork(nn.Module):
