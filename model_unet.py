@@ -21,11 +21,14 @@ RECONSTRUCTIVE_NETWORKS = ["basewidth32", "basewidth64"]
 def get_reconstructive_network(name, in_channels=3, out_channels=3):
     if name == "basewidth32":
         base_width = 32
-    else:
-        base_width = 64
-    encoder = EncoderReconstructive(in_channels, base_width)
-    decoder = DecoderReconstructive(base_width, out_channels=out_channels)
-    return ReconstructiveSubNetwork(encoder, decoder)
+        encoder = EncoderReconstructive(in_channels, base_width)
+        decoder = DecoderReconstructive(base_width, out_channels=out_channels)
+        return ReconstructiveSubNetwork(encoder, decoder)
+    elif name == "dw128":
+        base_width = 128
+        encoder = EncoderReconstructiveDW(in_channels, base_width)
+        decoder = DecoderReconstructiveDW(base_width, out_channels=out_channels)
+        return ReconstructiveSubNetwork(encoder, decoder)
 
 
 class DiscriminativeSubNetwork(nn.Module):
@@ -406,4 +409,81 @@ class DecoderReconstructive(nn.Module):
         out = self.fin_out(db4)
         return out
 
-    
+class DecoderReconstructiveDW(nn.Module):
+
+    def __init__(self, base_width, out_channels=1):
+        super(DecoderReconstructiveDW, self).__init__()
+
+        self.up1 = nn.Sequential(
+            nn.Upsample(scale_factor=2, mode='bilinear', align_corners=True),
+            self.depthwise_conv(base_width * 8, base_width * 8, kernel_size=3, padding=1, groups=base_width * 8),
+            self.pointwise_conv(base_width * 8, base_width * 8)
+        )
+        self.db1 = nn.Sequential(
+            self.depthwise_conv(base_width * 8, base_width * 8, kernel_size=3, padding=1, groups=base_width * 8),
+            self.pointwise_conv(base_width * 8, base_width * 8),
+            self.depthwise_conv(base_width * 8, base_width * 8, kernel_size=3, padding=1, groups=base_width * 8),
+            self.pointwise_conv(base_width * 8, base_width * 4)
+        )
+        self.up2 = nn.Sequential(
+            nn.Upsample(scale_factor=2, mode='bilinear', align_corners=True),
+            self.depthwise_conv(base_width * 4, base_width * 4, kernel_size=3, padding=1, groups=base_width * 4),
+            self.pointwise_conv(base_width * 4, base_width * 4)
+        )
+        self.db2 = nn.Sequential(
+            self.depthwise_conv(base_width * 4, base_width * 4, kernel_size=3, padding=1, groups=base_width * 4),
+            self.pointwise_conv(base_width * 4, base_width * 4),
+            self.depthwise_conv(base_width * 4, base_width * 4, kernel_size=3, padding=1, groups=base_width * 4),
+            self.pointwise_conv(base_width * 4, base_width * 2)
+        )
+        self.up3 = nn.Sequential(
+            nn.Upsample(scale_factor=2, mode='bilinear', align_corners=True),
+            self.depthwise_conv(base_width * 2, base_width * 2, kernel_size=3, padding=1, groups=base_width * 2),
+            self.pointwise_conv(base_width * 2, base_width * 2)
+        )
+        self.db3 = nn.Sequential(
+            self.depthwise_conv(base_width * 2, base_width * 2, kernel_size=3, padding=1, groups=base_width * 2),
+            self.pointwise_conv(base_width * 2, base_width * 2),
+            self.depthwise_conv(base_width * 2, base_width * 2, kernel_size=3, padding=1, groups=base_width * 2),
+            self.pointwise_conv(base_width * 2, base_width)
+        )
+        self.up4 = nn.Sequential(
+            nn.Upsample(scale_factor=2, mode='bilinear', align_corners=True),
+            self.depthwise_conv(base_width, base_width, kernel_size=3, padding=1, groups=base_width),
+            self.pointwise_conv(base_width, base_width)
+        )
+        self.db4 = nn.Sequential(
+            self.depthwise_conv(base_width, base_width, kernel_size=3, padding=1, groups=base_width),
+            self.pointwise_conv(base_width, base_width),
+            self.depthwise_conv(base_width, base_width, kernel_size=3, padding=1, groups=base_width),
+            self.pointwise_conv(base_width, base_width)
+        )
+        self.fin_out = nn.Sequential(
+            nn.Conv2d(base_width, out_channels, kernel_size=3, padding=1)
+        )
+
+    def depthwise_conv(self,in_channels, out_channels, kernel_size, padding, groups):
+        return nn.Sequential(
+            nn.Conv2d(in_channels, out_channels, kernel_size=kernel_size, padding=padding, groups=groups),
+            nn.BatchNorm2d(out_channels),
+            nn.ReLU(inplace=True)
+        )
+
+    def pointwise_conv(self,in_channels, out_channels):
+        return nn.Sequential(
+            nn.Conv2d(in_channels, out_channels, kernel_size=1),
+            nn.BatchNorm2d(out_channels),
+            nn.ReLU(inplace=True)
+        )
+
+    def forward(self, x):
+        up1 = self.up1(x)
+        db1 = self.db1(up1)
+        up2 = self.up2(db1)
+        db2 = self.db2(up2)
+        up3 = self.up3(db2)
+        db3 = self.db3(up3)
+        up4 = self.up4(db3)
+        db4 = self.db4(up4)
+        out = self.fin_out(db4)
+        return out
