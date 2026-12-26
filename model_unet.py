@@ -14,10 +14,6 @@ class ReconstructiveSubNetwork(nn.Module):
         output = self.decoder(b5)
         return output
 
-# Names accepted by get_reconstructive_network
-RECONSTRUCTIVE_NETWORKS = ["basewidth32", "basewidth64"]
-
-
 def get_reconstructive_network(name, in_channels=3, out_channels=3):
     if name == "basewidth32":
         base_width = 32
@@ -27,6 +23,11 @@ def get_reconstructive_network(name, in_channels=3, out_channels=3):
     elif name == "dw128":
         base_width = 128
         encoder = EncoderReconstructiveDW(in_channels, base_width)
+        decoder = DecoderReconstructiveDW(base_width, out_channels=out_channels)
+        return ReconstructiveSubNetwork(encoder, decoder)
+    elif name == "hdw128":
+        base_width = 128
+        encoder = EncoderReconstructiveHDW(in_channels, base_width)
         decoder = DecoderReconstructiveDW(base_width, out_channels=out_channels)
         return ReconstructiveSubNetwork(encoder, decoder)
 
@@ -275,6 +276,19 @@ class EncoderReconstructiveDW(nn.Module):
         mp4 = self.mp4(b4)
         b5 = self.b5(mp4)
         return b5        
+
+class EncoderReconstructiveHDW(EncoderReconstructiveDW):
+    def __init__(self, in_channels, base_width):
+        super(EncoderReconstructiveHDW, self).__init__(in_channels, base_width)
+        self.b1 = nn.Sequential(
+            # prima conv: standard
+            nn.Conv2d(in_channels, base_width, kernel_size=3, padding=1),
+            nn.BatchNorm2d(base_width),
+            nn.ReLU(inplace=True),
+            # seconda conv: separable
+            self.depthwise_conv(base_width, base_width, kernel_size=3, padding=1, groups=base_width),
+            self.pointwise_conv(base_width, base_width)
+        )
 
 class EncoderReconstructive(nn.Module):
     def __init__(self, in_channels, base_width):
