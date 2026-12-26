@@ -209,7 +209,69 @@ class DecoderDiscriminative(nn.Module):
         out = self.fin_out(db4)
         return out
 
+class EncoderReconstructiveDW(nn.Module):
+    def __init__(self, in_channels, base_width):
+        super(EncoderReconstructiveDW, self).__init__()
+        self.b1 = nn.Sequential(
+            self.depthwise_conv(in_channels, in_channels, kernel_size=3, padding=1, groups=in_channels),
+            self.pointwise_conv(in_channels, base_width),
+            self.depthwise_conv(base_width, base_width, kernel_size=3, padding=1, groups=base_width),
+            self.pointwise_conv(base_width, base_width)
+        )
+        self.mp1 = nn.Sequential(nn.MaxPool2d(2))   
+        self.b2 = nn.Sequential(
+            self.depthwise_conv(base_width, base_width, kernel_size=3, padding=1, groups=base_width),
+            self.pointwise_conv(base_width, base_width*2),
+            self.depthwise_conv(base_width*2, base_width*2, kernel_size=3, padding=1, groups=base_width*2),
+            self.pointwise_conv(base_width*2, base_width*2)
+        )
+        self.mp2 = nn.Sequential(nn.MaxPool2d(2))
+        self.b3 = nn.Sequential(
+            self.depthwise_conv(base_width*2, base_width*2, kernel_size=3, padding=1, groups=base_width*2),
+            self.pointwise_conv(base_width*2, base_width*4),
+            self.depthwise_conv(base_width*4, base_width*4, kernel_size=3, padding=1, groups=base_width*4),
+            self.pointwise_conv(base_width*4, base_width*4)
+        )
+        self.mp3 = nn.Sequential(nn.MaxPool2d(2))
+        self.b4 = nn.Sequential(
+            self.depthwise_conv(base_width*4, base_width*4, kernel_size=3, padding=1, groups=base_width*4),
+            self.pointwise_conv(base_width*4, base_width*8),
+            self.depthwise_conv(base_width*8, base_width*8, kernel_size=3, padding=1, groups=base_width*8),
+            self.pointwise_conv(base_width*8, base_width*8)
+        )
+        self.mp4 = nn.Sequential(nn.MaxPool2d(2))
+        self.b5 = nn.Sequential(
+            self.depthwise_conv(base_width*8, base_width*8, kernel_size=3, padding=1, groups=base_width*8),
+            self.pointwise_conv(base_width*8, base_width*8),
+            self.depthwise_conv(base_width*8, base_width*8, kernel_size=3, padding=1, groups=base_width*8),
+            self.pointwise_conv(base_width*8, base_width*8)
+        )
 
+    def depthwise_conv(self,in_channels, out_channels, kernel_size, padding, groups):
+        return nn.Sequential(
+            nn.Conv2d(in_channels, out_channels, kernel_size=kernel_size, padding=padding, groups=groups),
+            nn.BatchNorm2d(out_channels),
+            nn.ReLU(inplace=True)
+        )
+
+    def pointwise_conv(self,in_channels, out_channels):
+        return nn.Sequential(
+            nn.Conv2d(in_channels, out_channels, kernel_size=1),
+            nn.BatchNorm2d(out_channels),
+            nn.ReLU(inplace=True)
+        )
+
+    def forward(self, x):
+        b1 = self.b1(x)
+        mp1 = self.mp1(b1)
+        b2 = self.b2(mp1)
+        mp2 = self.mp2(b2)
+        b3 = self.b3(mp2)
+        mp3 = self.mp3(b3)
+        b4 = self.b4(mp3)
+        mp4 = self.mp4(b4)
+        b5 = self.b5(mp4)
+        return b5        
 
 class EncoderReconstructive(nn.Module):
     def __init__(self, in_channels, base_width):
@@ -343,3 +405,5 @@ class DecoderReconstructive(nn.Module):
 
         out = self.fin_out(db4)
         return out
+
+    
