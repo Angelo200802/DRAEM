@@ -14,6 +14,8 @@ class ReconstructiveSubNetwork(nn.Module):
         output = self.decoder(b5)
         return output
 
+RECONSTRUCTIVE_NETWORKS = ["basewidth32", "dw128", "hdw128"]
+
 def get_reconstructive_network(name, in_channels=3, out_channels=3):
     if name == "basewidth32":
         base_width = 32
